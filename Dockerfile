@@ -1,44 +1,35 @@
-FROM python:3.11-slim
+# syntax=docker/dockerfile:1
 
-# Install system dependencies and Chrome
-RUN apt-get update && apt-get install -y \
-    wget \
-    gnupg \
-    ca-certificates \
-    tzdata \
-    && wget -q -O - https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \
-    && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list \
-    && apt-get update \
-    && apt-get install -y google-chrome-stable \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+# ---- Build stage: install the locked dependencies into a virtualenv ----
+FROM python:3.11-slim AS builder
+
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/uv
+
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=0
+
+WORKDIR /app
+
+RUN --mount=type=cache,target=/root/.cache/uv \
+    --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
+    --mount=type=bind,source=uv.lock,target=uv.lock \
+    uv sync --locked --no-dev --no-install-project
+
+# ---- Runtime stage: Python, the virtualenv and the code (no uv) ----
+FROM python:3.11-slim
 
 # Booking dates are compared against "today" in Spain, where the DGT offices are
 ENV TZ=Europe/Madrid \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH"
 
-# Set working directory
 WORKDIR /app
 
-# Install uv
-COPY --from=ghcr.io/astral-sh/uv:0.12.23 /uv /usr/local/bin/uv
+COPY --from=builder /app/.venv /app/.venv
+COPY autocita ./autocita
 
-# Install dependencies into the system interpreter from the lockfile
-ENV UV_PROJECT_ENVIRONMENT=/usr/local \
-    UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy
-COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project --no-cache
-
-# Copy application code
-COPY . .
-
-# Web UI
-EXPOSE 8000
-
-# Persisted settings, session flag and current booking
+# SQLite database with users, booking requests and appointments
 VOLUME ["/app/data"]
 
-# Run main.py
-CMD ["python", "main.py"]
-
+CMD ["python", "-m", "autocita"]

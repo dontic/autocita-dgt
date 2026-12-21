@@ -1,24 +1,32 @@
 # AutoCita DGT - Docker Compose Configuration
-# This service monitors the Spanish Traffic Agency (DGT) website for available
-# appointment slots. Everything is configured from the web UI at http://<host>:8000
+# A Telegram bot that looks for DGT appointments and books them.
 
 services:
   autocita-dgt:
-    # Docker image from Docker Hub (built via GitHub Actions on release)
+    # Published on Docker Hub for amd64 and arm64. Pin a version (e.g. :1.2.3 or :1) to
+    # upgrade only when you choose to.
     image: dontic/autocita-dgt:latest
-    ports:
-      # Web UI. It has no authentication, so don't expose it to the internet.
-      - "8000:8000"
+    container_name: autocita-dgt
     volumes:
-      # Settings, the running/stopped session flag and the current booking are saved here
+      # The SQLite database (users, booking requests, appointments) is saved here
       - ./data:/app/data
+    # Alternatively, keep the settings in a .env file next to this one (see .env.template)
+    # and replace the environment section with:
+    # env_file: .env
     environment:
-      # DEBUG: Set to True to enable debug logs and step-by-step screenshots.
+      # Telegram bot token from @BotFather (required)
+      - TELEGRAM_BOT_TOKEN=<your_bot_token>
+      # Comma-separated numeric Telegram user IDs allowed to use the bot; empty allows everyone
+      - TELEGRAM_ALLOWED_IDS=
+      # Minutes to wait between availability checks
+      - AVAILABILITY_CHECK_WAIT_TIME_MINUTES=10
+      # Set to True to enable debug logs
       - DEBUG=False
-
-    # Run an init process as PID 1 so the Chrome processes started on every
-    # check are reaped instead of piling up as zombies.
-    init: true
-
-    # Automatically restart the container unless explicitly stopped.
+    # Keep the container's logs from filling the disk
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    # Automatically restart the container unless explicitly stopped
     restart: unless-stopped

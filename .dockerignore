@@ -1,11 +1,15 @@
 .venv/
 .git/
 .env
+.env.*
 __pycache__/
-screenshots/
 data/
 .github/
 .devcontainer/
 .vscode/
-.env.*
 CLAUDE.md
+*.md
+.gitignore
+.dockerignore
+.env.template
+docker-compose.yml

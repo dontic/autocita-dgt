@@ -65,11 +65,5 @@ dmypy.json
 *.log
 logs/
 
-# nodriver browser data
-browser_data/
-
-# Screenshots
-screenshots/
-
-# Persisted web UI settings
+# SQLite database
 data/

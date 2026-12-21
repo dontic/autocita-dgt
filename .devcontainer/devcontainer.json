@@ -1,11 +1,13 @@
-// devcontainer.json
 {
-    "name": "Autocita DGT", // Name of the development container
-    "shutdownAction": "stopContainer", // Container behavior on VSCode close: none, stopContainer (default for image or Dockerfile), and stopCompose (default for Docker Compose)
-    // "dockerComposeFile": "docker-compose.yml",
-    "dockerFile": "Dockerfile",
-    "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
-    // Extensions and settings
+    "name": "Autocita DGT",
+    "image": "mcr.microsoft.com/devcontainers/python:3.11-bookworm",
+    "containerUser": "vscode",
+    "containerEnv": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONUNBUFFERED": "1",
+        "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
+    },
+    "postCreateCommand": "bash .devcontainer/setup.sh",
     "customizations": {
         "vscode": {
             "extensions": [
@@ -22,12 +24,6 @@
                 "[python]": {
                     "editor.defaultFormatter": "ms-python.black-formatter"
                 },
-                // Window colors settings
-                "workbench.colorCustomizations": {
-                    "activityBar.background": "#0C4B33",
-                    "titleBar.activeBackground": "#0C4B33",
-                    "titleBar.activeForeground": "#FBFBF6"
-                },
                 // Prevent json schema warnings
                 "json.schemas": [
                     {
@@ -41,21 +37,14 @@
             }
         }
     },
-    // Allow npm global packages to be written by the user
-    "postCreateCommand": "sudo chmod -R g+w /usr/local/share/npm-global",
     "features": {
+        "ghcr.io/devcontainers/features/github-cli:1": {},
+        "ghcr.io/devcontainers/features/node:1": {},
         "ghcr.io/anthropics/devcontainer-features/claude-code:1": {},
-        "ghcr.io/devcontainers/features/git:1": {},
         "ghcr.io/jsburckhardt/devcontainer-features/uv:1": {}
     },
     "mounts": [
-        "source=${localEnv:HOME}/.ssh,target=/home/vscode/.ssh,type=bind,consistency=cached", // SSH keys for GitHub
-        "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind,consistency=cached"
-    ],
-    "containerEnv": {
-        "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
-    },
-    "remoteUser": "vscode",
-    "containerUser": "vscode",
-    "updateRemoteUserUID": true
+        "source=claude-code-config-${devcontainerId},target=/home/vscode/.claude,type=volume",
+        "source=gh-config,target=/home/vscode/.config/gh,type=volume"
+    ]
 }
