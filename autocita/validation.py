@@ -5,13 +5,14 @@ Each parser returns the cleaned value or raises ValueError with a message for th
 
 import re
 import unicodedata
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 DNI_LETTERS = "TRWAGMYFPDXBNJZSQVHLCKE"
 DNI_REGEX = re.compile(r"^(\d{8})([A-Z])$")
 NIE_REGEX = re.compile(r"^([XYZ])(\d{7})([A-Z])$")
 EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 DATE_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d")
+TIME_REGEX = re.compile(r"^(\d{1,2})[:.h](\d{2})$")
 
 
 def parse_name(text: str) -> str:
@@ -55,6 +56,14 @@ def parse_date(text: str) -> date:
         except ValueError:
             pass
     raise ValueError("Envía la fecha como DD/MM/AAAA, por ejemplo 15/01/2027.")
+
+
+def parse_time(text: str) -> time:
+    """A time of day like 9:30, 09:30 or 9.30."""
+    match = TIME_REGEX.match(text.strip().lower())
+    if match and int(match[1]) < 24 and int(match[2]) < 60:
+        return time(int(match[1]), int(match[2]))
+    raise ValueError("Envía la hora como HH:MM, por ejemplo 09:30.")
 
 
 def normalize(text: str) -> str:

@@ -258,8 +258,8 @@ class SearchManager:
                 )
                 return False
             if not existing:
-                # An appointment the bot didn't book: it can't cancel what it
-                # doesn't know
+                # An appointment the user didn't tell us about: we can't
+                # cancel what we don't know
                 logger.warning(
                     "Request %s: the user has a pending appointment we didn't book",
                     request.id,
@@ -268,10 +268,11 @@ class SearchManager:
                 await self._notify(
                     telegram_id,
                     f"He encontrado una cita ({slot_text}), pero la DGT dice que "
-                    "ya tienes una cita pendiente que no he reservado yo, así que no "
-                    "puedo cambiarla. Anúlala en la "
-                    f'<a href="{BOOKING_SITE_URL}">web de la DGT</a> y envía /start '
-                    "para buscar de nuevo.\n\nHe dejado de buscar.",
+                    "ya tienes una cita pendiente que no conozco, así que no puedo "
+                    "cambiarla. Envía /start y dime cuál es para que la cambie por "
+                    "una mejor, o anúlala en la "
+                    f'<a href="{BOOKING_SITE_URL}">web de la DGT</a>.\n\n'
+                    "He dejado de buscar.",
                 )
                 return True
 

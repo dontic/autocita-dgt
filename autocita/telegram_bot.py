@@ -5,6 +5,7 @@ import html
 import logging
 import re
 import warnings
+from datetime import date, time
 
 from telegram import (
     BotCommand,
@@ -36,6 +37,7 @@ from autocita.validation import (
     parse_dni,
     parse_email,
     parse_name,
+    parse_time,
 )
 
 logger = logging.getLogger("autocita.telegram")
@@ -55,8 +57,12 @@ warnings.filterwarnings(
     OFFICE_LIST,
     INIT_DATE,
     END_DATE,
+    HAS_APPOINTMENT,
+    MANUAL_OFFICE,
+    MANUAL_DATE,
+    MANUAL_TIME,
     STRATEGY,
-) = range(9)
+) = range(13)
 
 DATE_EXAMPLE = "DD/MM/AAAA"
 
@@ -112,6 +118,17 @@ def _office_picker_markup(selected: list[int]) -> InlineKeyboardMarkup:
     rows = [buttons[i : i + 2] for i in range(0, len(buttons), 2)]
     rows.append([InlineKeyboardButton("✔️ Listo", callback_data="office:done")])
     return InlineKeyboardMarkup(rows)
+
+
+def _single_office_markup() -> InlineKeyboardMarkup:
+    """A button per office, to pick just one."""
+    buttons = [
+        InlineKeyboardButton(
+            OFFICE_SHORT_NAMES[office_id], callback_data=f"manual_office:{office_id}"
+        )
+        for office_id in OFFICE_BUTTON_ORDER
+    ]
+    return InlineKeyboardMarkup([buttons[i : i + 2] for i in range(0, len(buttons), 2)])
 
 
 def _office_picker_text(selected: list[int]) -> str:
@@ -357,10 +374,10 @@ async def end_date(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
 # ---------------------------------------------------------------------------- #
 
 
-def _appointment_text(appointment: db.Appointment) -> str:
+def _appointment_text(office_id: int, day: date, slot_time: time) -> str:
+    office = OFFICES.get(office_id, f"oficina {office_id}")
     return (
-        f"<b>{appointment.date:%d/%m/%Y}</b> a las <b>{appointment.time:%H:%M}</b>, "
-        f"{html.escape(OFFICES.get(appointment.office_id, f'oficina {appointment.office_id}'))}"
+        f"<b>{day:%d/%m/%Y}</b> a las <b>{slot_time:%H:%M}</b>, {html.escape(office)}"
     )
 
 
@@ -368,11 +385,123 @@ async def check_existing_appointment(
     update: Update, context: ContextTypes.DEFAULT_TYPE
 ) -> int:
     existing = db.get_upcoming_appointment(update.effective_user.id)
-    if not existing:
+    if existing:
+        return await ask_strategy(
+            update,
+            context,
+            _appointment_text(existing.office_id, existing.date, existing.time),
+        )
+
+    # The bot only knows the appointments it booked: ask about others
+    await update.effective_chat.send_message(
+        "¿Ya tienes una <b>cita de matriculación</b> en la DGT, reservada a tu "
+        "nombre por tu cuenta?\n\n"
+        "Si me la dices, solo la cambiaré por una mejor (y la anularé al reservar "
+        "la nueva, porque la DGT solo permite una cita pendiente).",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("Sí, tengo una", callback_data="manual:yes"),
+                    InlineKeyboardButton("No", callback_data="manual:no"),
+                ]
+            ]
+        ),
+    )
+    return HAS_APPOINTMENT
+
+
+async def has_appointment_answer(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> int:
+    query = update.callback_query
+    await query.answer()
+    if query.data == "manual:no":
+        await query.edit_message_text("No tienes otra cita.")
         return await save_request(update, context, strategy=None)
 
+    await query.edit_message_text("Tienes una cita reservada por tu cuenta.")
     await update.effective_chat.send_message(
-        f"Ya tienes una cita: {_appointment_text(existing)}.\n\n"
+        "¿En qué <b>oficina</b> es tu cita?",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_single_office_markup(),
+    )
+    return MANUAL_OFFICE
+
+
+async def has_appointment_text(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> int:
+    await update.message.reply_text("Pulsa Sí o No en el mensaje de arriba, por favor.")
+    return HAS_APPOINTMENT
+
+
+async def manual_office(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    office_id = int(query.data.removeprefix("manual_office:"))
+    context.user_data["manual_office_id"] = office_id
+    await query.edit_message_text(
+        f"Oficina de tu cita: <b>{html.escape(OFFICES[office_id])}</b>",
+        parse_mode=ParseMode.HTML,
+    )
+    await update.effective_chat.send_message(
+        f"¿Qué <b>día</b> es tu cita? ({DATE_EXAMPLE})", parse_mode=ParseMode.HTML
+    )
+    return MANUAL_DATE
+
+
+async def manual_office_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.message.reply_text(
+        "Pulsa la oficina de tu cita en la lista de arriba."
+    )
+    return MANUAL_OFFICE
+
+
+async def manual_date(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    try:
+        value = parse_date(update.message.text)
+    except ValueError as error:
+        await update.message.reply_text(str(error))
+        return MANUAL_DATE
+    if value < db.today():
+        await update.message.reply_text(
+            "Esa fecha ya ha pasado. Envía la fecha de tu cita, por favor."
+        )
+        return MANUAL_DATE
+
+    context.user_data["manual_date"] = value
+    await update.message.reply_text(
+        "¿A qué <b>hora</b>? (HH:MM, por ejemplo 09:30)", parse_mode=ParseMode.HTML
+    )
+    return MANUAL_TIME
+
+
+async def manual_time(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    try:
+        value = parse_time(update.message.text)
+    except ValueError as error:
+        await update.message.reply_text(str(error))
+        return MANUAL_TIME
+
+    # Saved with the request, so /cancel leaves nothing behind
+    context.user_data["manual_time"] = value
+    return await ask_strategy(
+        update,
+        context,
+        _appointment_text(
+            context.user_data["manual_office_id"],
+            context.user_data["manual_date"],
+            value,
+        ),
+    )
+
+
+async def ask_strategy(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, appointment_text: str
+) -> int:
+    await update.effective_chat.send_message(
+        f"Ya tienes una cita: {appointment_text}.\n\n"
         "Solo la cambiaré por una mejor. ¿Qué significa <b>mejor</b> para ti?\n\n"
         "🏢 <b>Una oficina preferida</b>, en cualquier fecha de tu rango\n"
         "📅 <b>Una fecha anterior</b>, en cualquiera de tus oficinas\n"
@@ -409,6 +538,17 @@ async def save_request(
     context: ContextTypes.DEFAULT_TYPE,
     strategy: db.Strategy | None,
 ) -> int:
+    telegram_id = update.effective_user.id
+    if "manual_time" in context.user_data:
+        appointment = db.create_appointment(
+            telegram_id,
+            context.user_data["manual_office_id"],
+            context.user_data["manual_date"],
+            context.user_data["manual_time"],
+        )
+        logger.info(
+            "Saved appointment %s booked by user %s", appointment.id, telegram_id
+        )
     request = db.create_booking_request(
         telegram_id=update.effective_user.id,
         office_ids=context.user_data["office_ids"],
@@ -471,7 +611,12 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     lines = []
     appointment = db.get_upcoming_appointment(telegram_id)
     if appointment:
-        lines.append(f"📌 Tu cita: {_appointment_text(appointment)}")
+        lines.append(
+            "📌 Tu cita: "
+            + _appointment_text(
+                appointment.office_id, appointment.date, appointment.time
+            )
+        )
     request = db.get_active_booking_request(telegram_id)
     if request and context.bot_data["search"].is_searching(telegram_id):
         lines.append(
@@ -573,6 +718,18 @@ def build_application(config: Config) -> Application:
             ],
             INIT_DATE: [MessageHandler(text, init_date)],
             END_DATE: [MessageHandler(text, end_date)],
+            HAS_APPOINTMENT: [
+                CallbackQueryHandler(
+                    has_appointment_answer, pattern=r"^manual:(yes|no)$"
+                ),
+                MessageHandler(text, has_appointment_text),
+            ],
+            MANUAL_OFFICE: [
+                CallbackQueryHandler(manual_office, pattern=r"^manual_office:\d+$"),
+                MessageHandler(text, manual_office_text),
+            ],
+            MANUAL_DATE: [MessageHandler(text, manual_date)],
+            MANUAL_TIME: [MessageHandler(text, manual_time)],
             STRATEGY: [
                 CallbackQueryHandler(
                     strategy_answer,
