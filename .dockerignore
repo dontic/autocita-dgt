@@ -8,3 +8,8 @@ data/
 .devcontainer/
 .vscode/
 CLAUDE.md
+*.md
+.gitignore
+.dockerignore
+.env.template
+docker-compose.yml

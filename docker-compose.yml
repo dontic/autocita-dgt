@@ -3,11 +3,16 @@
 
 services:
   autocita-dgt:
-    # Docker image from Docker Hub (built via GitHub Actions on release)
+    # Published on Docker Hub for amd64 and arm64. Pin a version (e.g. :1.2.3 or :1) to
+    # upgrade only when you choose to.
     image: dontic/autocita-dgt:latest
+    container_name: autocita-dgt
     volumes:
       # The SQLite database (users, booking requests, appointments) is saved here
       - ./data:/app/data
+    # Alternatively, keep the settings in a .env file next to this one (see .env.template)
+    # and replace the environment section with:
+    # env_file: .env
     environment:
       # Telegram bot token from @BotFather (required)
       - TELEGRAM_BOT_TOKEN=<your_bot_token>
@@ -17,6 +22,11 @@ services:
       - AVAILABILITY_CHECK_WAIT_TIME_MINUTES=10
       # Set to True to enable debug logs
       - DEBUG=False
-
-    # Automatically restart the container unless explicitly stopped.
+    # Keep the container's logs from filling the disk
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    # Automatically restart the container unless explicitly stopped
     restart: unless-stopped

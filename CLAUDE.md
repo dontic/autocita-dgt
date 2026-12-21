@@ -133,7 +133,7 @@ The booking process is now complete.
 
 ## Release
 
-`.github/workflows/build-docker.yml` builds and pushes `dontic/autocita-dgt:<tag>` and `:latest` to Docker Hub when a numeric semver tag (e.g. `1.0.1`) is pushed.
+`.github/workflows/build-docker.yml` builds a multi-arch image (`linux/amd64`, `linux/arm64`) and pushes `dontic/autocita-dgt:<version>`, `:<major>.<minor>`, `:<major>` and `:latest` to Docker Hub when a numeric semver tag (e.g. `1.0.1`) is pushed (secrets `DOCKER_USERNAME`/`DOCKER_PASSWORD`). PRs into `main` touching the image only build it. The Dockerfile is two-stage: uv installs the locked deps into `/app/.venv`, and the runtime stage copies only the venv and `autocita/`. Deployment docs live in the README's Deployment section.
 
 
 ## Conventions
