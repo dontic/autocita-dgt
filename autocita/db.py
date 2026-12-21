@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS booking_requests (
     end_date    TEXT NOT NULL,  -- YYYY-MM-DD, latest acceptable date
     strategy    TEXT CHECK (strategy IN
                     ('OFFICE_PRIORITY', 'DATE_PRIORITY', 'OFFICE_AND_DATE_PRIORITY')),
+    preferred_time TEXT,        -- HH:MM, book the free time closest to it; NULL: earliest
     status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN
                     ('pending', 'searching', 'booked', 'stopped')),
     created_at  TEXT NOT NULL,
@@ -99,6 +100,7 @@ class BookingRequest:
     end_date: date
     strategy: Strategy | None
     status: RequestStatus
+    preferred_time: time | None = None
 
 
 @dataclass(frozen=True)
@@ -138,6 +140,16 @@ def init_db(path: Path | None = None):
     with _connect(path) as conn:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA)
+        _migrate(conn)
+
+
+def _migrate(conn: sqlite3.Connection):
+    """Bring databases created by older versions up to the current schema."""
+    columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(booking_requests)")
+    }
+    if "preferred_time" not in columns:
+        conn.execute("ALTER TABLE booking_requests ADD COLUMN preferred_time TEXT")
 
 
 # ---------------------------------------------------------------------------- #
@@ -197,6 +209,9 @@ def _booking_request(row: sqlite3.Row) -> BookingRequest:
         end_date=date.fromisoformat(row["end_date"]),
         strategy=Strategy(row["strategy"]) if row["strategy"] else None,
         status=RequestStatus(row["status"]),
+        preferred_time=(
+            time.fromisoformat(row["preferred_time"]) if row["preferred_time"] else None
+        ),
     )
 
 
@@ -206,6 +221,7 @@ def create_booking_request(
     init_date: date,
     end_date: date,
     strategy: Strategy | None = None,
+    preferred_time: time | None = None,
 ) -> BookingRequest:
     """Save a new pending request, stopping any request the user still had active."""
     now = _now()
@@ -219,9 +235,9 @@ def create_booking_request(
         cursor = conn.execute(
             """
             INSERT INTO booking_requests
-                (telegram_id, office_ids, init_date, end_date, strategy, status,
-                 created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (telegram_id, office_ids, init_date, end_date, strategy,
+                 preferred_time, status, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 telegram_id,
@@ -229,6 +245,7 @@ def create_booking_request(
                 init_date.isoformat(),
                 end_date.isoformat(),
                 strategy,
+                preferred_time.strftime("%H:%M") if preferred_time else None,
                 RequestStatus.PENDING,
                 now,
                 now,
