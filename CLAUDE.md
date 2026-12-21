@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 AutoCita DGT is a self-hosted Python 3.11 Telegram bot that looks for vehicle-registration ("matriculación") appointments on the Spanish DGT appointment site (`sedeclave.dgt.gob.es/WEB_CITE_CONSULTA`) and books one for the user. It talks to the site with plain HTTP requests (no browser).
 
-It's being rebuilt step by step (branch `feat/revamp`). Done: the SQLite database and the `/start` conversation that collects personal data and booking preferences. Still to do: checking for an existing appointment and choosing an optimization strategy (`OFFICE_PRIORITY` / `DATE_PRIORITY` / `OFFICE_AND_DATE_PRIORITY`), the availability search loop, and cancelling + booking on the DGT site.
+It's being rebuilt step by step (branch `feat/revamp-3.0`). Done: the SQLite database and the `/start` conversation that collects personal data and booking preferences. Still to do: checking for an existing appointment and choosing an optimization strategy (`OFFICE_PRIORITY` / `DATE_PRIORITY` / `OFFICE_AND_DATE_PRIORITY`), the availability search loop, and cancelling + booking on the DGT site.
 
 ## Commands
 
