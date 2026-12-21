@@ -201,7 +201,11 @@ def _booking_request(row: sqlite3.Row) -> BookingRequest:
 
 
 def create_booking_request(
-    telegram_id: int, office_ids: list[int], init_date: date, end_date: date
+    telegram_id: int,
+    office_ids: list[int],
+    init_date: date,
+    end_date: date,
+    strategy: Strategy | None = None,
 ) -> BookingRequest:
     """Save a new pending request, stopping any request the user still had active."""
     now = _now()
@@ -215,14 +219,16 @@ def create_booking_request(
         cursor = conn.execute(
             """
             INSERT INTO booking_requests
-                (telegram_id, office_ids, init_date, end_date, status, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                (telegram_id, office_ids, init_date, end_date, strategy, status,
+                 created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 telegram_id,
                 json.dumps(office_ids),
                 init_date.isoformat(),
                 end_date.isoformat(),
+                strategy,
                 RequestStatus.PENDING,
                 now,
                 now,

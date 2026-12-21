@@ -54,9 +54,16 @@ warnings.filterwarnings(
     OFFICE_LIST,
     INIT_DATE,
     END_DATE,
-) = range(8)
+    STRATEGY,
+) = range(9)
 
 DATE_EXAMPLE = "DD/MM/YYYY"
+
+STRATEGY_LABELS = {
+    db.Strategy.OFFICE_PRIORITY: "🏢 A more preferred office",
+    db.Strategy.DATE_PRIORITY: "📅 An earlier date",
+    db.Strategy.OFFICE_AND_DATE_PRIORITY: "🏢📅 A more preferred office, same day or earlier",
+}
 
 # "Jefatura Provincial de Tráfico de Madrid" -> "Madrid", for the buttons
 OFFICE_PREFIX = re.compile(
@@ -332,23 +339,95 @@ async def end_date(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         )
         return END_DATE
 
+    context.user_data["end_date"] = value
+    return await check_existing_appointment(update, context)
+
+
+# ---------------------------------------------------------------------------- #
+#                       Step 4: existing appointment check                     #
+# ---------------------------------------------------------------------------- #
+
+
+def _appointment_text(appointment: db.Appointment) -> str:
+    return (
+        f"<b>{appointment.date:%d/%m/%Y}</b> at <b>{appointment.time:%H:%M}</b>, "
+        f"{html.escape(OFFICES.get(appointment.office_id, f'office {appointment.office_id}'))}"
+    )
+
+
+async def check_existing_appointment(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> int:
+    existing = db.get_upcoming_appointment(update.effective_user.id)
+    if not existing:
+        return await save_request(update, context, strategy=None)
+
+    await update.effective_chat.send_message(
+        f"You already have an appointment: {_appointment_text(existing)}.\n\n"
+        "I'll only replace it with a better one. What should <b>better</b> mean?\n\n"
+        "🏢 <b>A more preferred office</b>, on any date in your range\n"
+        "📅 <b>An earlier date</b>, at any of your offices\n"
+        "🏢📅 <b>Both</b>: a more preferred office on the same day or earlier",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton(label, callback_data=f"strategy:{strategy}")]
+                for strategy, label in STRATEGY_LABELS.items()
+            ]
+        ),
+    )
+    return STRATEGY
+
+
+async def strategy_answer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    strategy = db.Strategy(query.data.removeprefix("strategy:"))
+    await query.edit_message_text(
+        f"Looking for: <b>{html.escape(STRATEGY_LABELS[strategy])}</b>",
+        parse_mode=ParseMode.HTML,
+    )
+    return await save_request(update, context, strategy=strategy)
+
+
+async def strategy_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.message.reply_text("Please tap one of the options above.")
+    return STRATEGY
+
+
+async def save_request(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    strategy: db.Strategy | None,
+) -> int:
     request = db.create_booking_request(
         telegram_id=update.effective_user.id,
         office_ids=context.user_data["office_ids"],
-        init_date=start_date,
-        end_date=value,
+        init_date=context.user_data["init_date"],
+        end_date=context.user_data["end_date"],
+        strategy=strategy,
     )
-    logger.info("Saved booking request %s for user %s", request.id, request.telegram_id)
+    logger.info(
+        "Saved booking request %s for user %s (strategy %s)",
+        request.id,
+        request.telegram_id,
+        strategy,
+    )
     context.user_data.clear()
 
-    await update.message.reply_text(
+    summary = (
         "Saved your booking preferences:\n\n"
         f"<b>Offices, by priority:</b>\n{_office_list_text(request.office_ids)}\n\n"
-        f"<b>Dates:</b> {request.init_date:%d/%m/%Y} to {request.end_date:%d/%m/%Y}\n\n"
-        "The availability search isn't available yet; it's coming in a next version.",
+        f"<b>Dates:</b> {request.init_date:%d/%m/%Y} to {request.end_date:%d/%m/%Y}"
+    )
+    if strategy:
+        summary += f"\n<b>Looking for:</b> {html.escape(STRATEGY_LABELS[strategy])}"
+    await update.effective_chat.send_message(
+        summary + "\n\nThe availability search isn't available yet; "
+        "it's coming in a next version.",
         parse_mode=ParseMode.HTML,
     )
-    # Next: step 4 (existing appointment check) and step 5 (availability search)
+    # Next: step 5 (availability search)
     return ConversationHandler.END
 
 
@@ -437,6 +516,13 @@ def build_application(config: Config) -> Application:
             ],
             INIT_DATE: [MessageHandler(text, init_date)],
             END_DATE: [MessageHandler(text, end_date)],
+            STRATEGY: [
+                CallbackQueryHandler(
+                    strategy_answer,
+                    pattern=rf"^strategy:({'|'.join(db.Strategy)})$",
+                ),
+                MessageHandler(text, strategy_text),
+            ],
         },
         fallbacks=[CommandHandler("cancel", cancel)],
         # /start in the middle of the conversation starts it over
