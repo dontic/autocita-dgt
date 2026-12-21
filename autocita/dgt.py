@@ -368,6 +368,25 @@ class DgtSession:
         else:
             await self._submit(form_id, values)
 
+    def _unfilled_fields(self, form_id: str, values: dict[str, str]) -> list[str]:
+        """The form's visible fields that values doesn't fill, with their labels,
+        to tell which fields a refused form wanted."""
+        form = self.page.find("form", id=form_id)
+        if not form:
+            return []
+        fields = []
+        for element in form.find_all(["input", "select", "textarea"]):
+            name = element.get("name")
+            kind = element.get("type", element.name).lower()
+            if not name or name in values or kind in ("hidden", "submit", "button"):
+                continue
+            label = form.find("label", attrs={"for": name}) or form.find(
+                "label", attrs={"for": element.get("id")}
+            )
+            text = " ".join(label.text.split()) if label else ""
+            fields.append(f"{name} ({kind}{', ' + repr(text) if text else ''})")
+        return list(dict.fromkeys(fields))
+
     def _messages(self, kind: str = "alert-danger") -> list[str]:
         """The texts of the page's alerts of a kind (alert-danger for errors)."""
         messages = []
@@ -580,6 +599,12 @@ class DgtSession:
             raise DgtError('No "Solicitar cita" button')
         await self._press(button, values)
         if errors := self._messages():
+            logger.warning(
+                "Booking refused; fields we don't fill: %s",
+                ", ".join(self._unfilled_fields(APPLICANT_FORM, values)) or "none",
+            )
+            if form := self.page.find("form", id=APPLICANT_FORM):
+                logger.debug("Refused applicant form: %s", form)
             raise DgtRejected("Booking", errors)
         confirmations = [
             message

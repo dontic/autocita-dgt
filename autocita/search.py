@@ -44,6 +44,11 @@ FAILURES_BEFORE_NOTICE = 3
 BOOKING_SITE_URL = (
     "https://sedeclave.dgt.gob.es/WEB_CITE_CONSULTA/paginas/inicio.faces;jsessionid=x"
 )
+# Added to every message about a found slot that wasn't booked
+MANUAL_BOOKING = (
+    f'Puedes intentar reservarla tú en la <a href="{BOOKING_SITE_URL}">web de la '
+    "DGT</a>."
+)
 
 
 def _suits(
@@ -236,8 +241,26 @@ class SearchManager:
         """Book the slot, replacing the user's appointment if they have one.
 
         Returns whether the search is over (booked, or can't go on by itself).
-        Errors from the site (other than a refusal) propagate as failed cycles.
+        Errors from the site (other than a refusal) are reported to the user with
+        a link to book by hand, and propagate as failed cycles.
         """
+        try:
+            return await self._try_book(request, slot, session)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            await self._notify(
+                request.telegram_id,
+                f"He encontrado una cita "
+                f"({_slot_text(slot.office_id, slot.date, slot.time)}), pero la "
+                f"reserva ha fallado por un error de la web de la DGT. "
+                f"{MANUAL_BOOKING}\n\nSigo buscando.",
+            )
+            raise
+
+    async def _try_book(
+        self, request: db.BookingRequest, slot: Slot, session: dgt.DgtSession
+    ) -> bool:
         telegram_id = request.telegram_id
         slot_text = _slot_text(slot.office_id, slot.date, slot.time)
         logger.info("Request %s: booking %s", request.id, slot)
@@ -261,7 +284,7 @@ class SearchManager:
                     telegram_id,
                     f"He encontrado una cita ({slot_text}), pero la DGT no me ha "
                     f"dejado reservarla: {html.escape('; '.join(rejection.messages))}"
-                    "\n\nSigo buscando.",
+                    f"\n\n{MANUAL_BOOKING}\n\nSigo buscando.",
                 )
                 return False
             if not existing:
@@ -277,7 +300,7 @@ class SearchManager:
                     f"He encontrado una cita ({slot_text}), pero la DGT dice que "
                     "ya tienes una cita pendiente que no conozco, así que no puedo "
                     "cambiarla. Envía /start y dime cuál es para que la cambie por "
-                    "una mejor, o anúlala en la "
+                    "una mejor, o anúlala y reserva la nueva tú mismo en la "
                     f'<a href="{BOOKING_SITE_URL}">web de la DGT</a>.\n\n'
                     "He dejado de buscar.",
                 )
@@ -299,7 +322,9 @@ class SearchManager:
                 await self._notify(
                     telegram_id,
                     f"He encontrado una cita mejor ({slot_text}), pero no he podido "
-                    f"anular la que tienes ({old_text}), así que la mantengo."
+                    f"anular la que tienes ({old_text}), así que la mantengo. "
+                    "Si prefieres la nueva, anula la tuya y resérvala tú en la "
+                    f'<a href="{BOOKING_SITE_URL}">web de la DGT</a>.'
                     "\n\nSigo buscando.",
                 )
                 return False
@@ -326,7 +351,7 @@ class SearchManager:
                     f"⚠️ He anulado tu cita ({old_text}) para reservar una mejor "
                     f"({slot_text}), pero la reserva nueva ha fallado: "
                     f"{html.escape(reason)}.\n\n<b>Ahora no tienes cita.</b> "
-                    "Sigo buscando.",
+                    f"{MANUAL_BOOKING}\n\nSigo buscando.",
                 )
                 return False
 
