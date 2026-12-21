@@ -58,12 +58,12 @@ warnings.filterwarnings(
     STRATEGY,
 ) = range(9)
 
-DATE_EXAMPLE = "DD/MM/YYYY"
+DATE_EXAMPLE = "DD/MM/AAAA"
 
 STRATEGY_LABELS = {
-    db.Strategy.OFFICE_PRIORITY: "🏢 A more preferred office",
-    db.Strategy.DATE_PRIORITY: "📅 An earlier date",
-    db.Strategy.OFFICE_AND_DATE_PRIORITY: "🏢📅 A more preferred office, same day or earlier",
+    db.Strategy.OFFICE_PRIORITY: "🏢 Una oficina preferida",
+    db.Strategy.DATE_PRIORITY: "📅 Una fecha anterior",
+    db.Strategy.OFFICE_AND_DATE_PRIORITY: "🏢📅 Una oficina preferida, el mismo día o antes",
 }
 
 # "Jefatura Provincial de Tráfico de Madrid" -> "Madrid", for the buttons
@@ -93,9 +93,9 @@ def _office_list_text(office_ids: list[int]) -> str:
 
 def _personal_data_text(user: db.User) -> str:
     return (
-        f"• Name: <b>{html.escape(user.first_name)} {html.escape(user.last_name)}</b>\n"
+        f"• Nombre: <b>{html.escape(user.first_name)} {html.escape(user.last_name)}</b>\n"
         f"• DNI/NIE: <b>{html.escape(user.dni)}</b>\n"
-        f"• Email: <b>{html.escape(user.email)}</b>"
+        f"• Correo electrónico: <b>{html.escape(user.email)}</b>"
     )
 
 
@@ -110,18 +110,20 @@ def _office_picker_markup(selected: list[int]) -> InlineKeyboardMarkup:
             InlineKeyboardButton(label, callback_data=f"office:toggle:{office_id}")
         )
     rows = [buttons[i : i + 2] for i in range(0, len(buttons), 2)]
-    rows.append([InlineKeyboardButton("✔️ Done", callback_data="office:done")])
+    rows.append([InlineKeyboardButton("✔️ Listo", callback_data="office:done")])
     return InlineKeyboardMarkup(rows)
 
 
 def _office_picker_text(selected: list[int]) -> str:
     text = (
-        "Now, <b>which offices</b> would you accept?\n\n"
-        "Tap them <b>in order of preference</b>, most preferred first. "
-        "Tap a selected office again to remove it. Tap <b>Done</b> when you're finished."
+        "Ahora, ¿<b>qué oficinas</b> te valen?\n\n"
+        "Púlsalas <b>por orden de preferencia</b>, empezando por la que más prefieras. "
+        "Pulsa de nuevo una oficina elegida para quitarla. Pulsa <b>Listo</b> cuando termines."
     )
     if selected:
-        text += f"\n\n<b>Your offices, by priority:</b>\n{_office_list_text(selected)}"
+        text += (
+            f"\n\n<b>Tus oficinas, por prioridad:</b>\n{_office_list_text(selected)}"
+        )
     return text
 
 
@@ -136,15 +138,15 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
 
     if user:
         await update.effective_message.reply_text(
-            "Welcome back! Do you want to use the personal data you entered last time?\n\n"
+            "¡Hola de nuevo! ¿Quieres usar los datos personales que introdujiste la última vez?\n\n"
             f"{_personal_data_text(user)}",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(
                 [
                     [
-                        InlineKeyboardButton("Yes, use it", callback_data="reuse:yes"),
+                        InlineKeyboardButton("Sí, usarlos", callback_data="reuse:yes"),
                         InlineKeyboardButton(
-                            "No, enter new data", callback_data="reuse:no"
+                            "No, introducir otros", callback_data="reuse:no"
                         ),
                     ]
                 ]
@@ -153,10 +155,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         return ASK_REUSE
 
     await update.effective_message.reply_text(
-        "Hi! I look for DGT appointments and book one for you.\n\n"
-        "First I need the personal data the DGT asks for when booking. "
-        "You can send /cancel at any time.\n\n"
-        "What's your <b>first name</b>?",
+        "¡Hola! Busco citas en la DGT y te reservo una.\n\n"
+        "Primero necesito los datos personales que pide la DGT al reservar. "
+        "Puedes enviar /cancel en cualquier momento.\n\n"
+        "¿Cuál es tu <b>nombre</b>?",
         parse_mode=ParseMode.HTML,
     )
     return FIRST_NAME
@@ -168,15 +170,17 @@ async def reuse_answer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
 
     if query.data == "reuse:yes":
         await query.edit_message_text(
-            f"Using your saved personal data:\n\n"
+            f"Uso tus datos personales guardados:\n\n"
             f"{_personal_data_text(db.get_user(update.effective_user.id))}",
             parse_mode=ParseMode.HTML,
         )
         return await ask_offices(update, context)
 
-    await query.edit_message_text("OK, let's enter new personal data.")
+    await query.edit_message_text(
+        "De acuerdo, vamos a introducir nuevos datos personales."
+    )
     await update.effective_chat.send_message(
-        "What's your <b>first name</b>?", parse_mode=ParseMode.HTML
+        "¿Cuál es tu <b>nombre</b>?", parse_mode=ParseMode.HTML
     )
     return FIRST_NAME
 
@@ -190,10 +194,10 @@ async def first_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     try:
         context.user_data["first_name"] = parse_name(update.message.text)
     except ValueError as error:
-        await update.message.reply_text(f"{error} What's your first name?")
+        await update.message.reply_text(f"{error} ¿Cuál es tu nombre?")
         return FIRST_NAME
     await update.message.reply_text(
-        "What's your <b>last name</b>? Send both last names if you have two.",
+        "¿Cuáles son tus <b>apellidos</b>? Envía los dos si tienes dos.",
         parse_mode=ParseMode.HTML,
     )
     return LAST_NAME
@@ -203,10 +207,10 @@ async def last_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     try:
         context.user_data["last_name"] = parse_name(update.message.text)
     except ValueError as error:
-        await update.message.reply_text(f"{error} What's your last name?")
+        await update.message.reply_text(f"{error} ¿Cuáles son tus apellidos?")
         return LAST_NAME
     await update.message.reply_text(
-        "What's your <b>DNI or NIE</b>? (e.g. 12345678Z or X1234567L)",
+        "¿Cuál es tu <b>DNI o NIE</b>? (por ejemplo, 12345678Z o X1234567L)",
         parse_mode=ParseMode.HTML,
     )
     return DNI
@@ -219,7 +223,7 @@ async def dni(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         await update.message.reply_text(str(error))
         return DNI
     await update.message.reply_text(
-        "What's your <b>email</b>? The DGT sends the appointment confirmation there.",
+        "¿Cuál es tu <b>correo electrónico</b>? La DGT envía ahí la confirmación de la cita.",
         parse_mode=ParseMode.HTML,
     )
     return EMAIL
@@ -229,7 +233,7 @@ async def email(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     try:
         context.user_data["email"] = parse_email(update.message.text)
     except ValueError as error:
-        await update.message.reply_text(f"{error} Please send it again.")
+        await update.message.reply_text(f"{error} Envíalo de nuevo, por favor.")
         return EMAIL
 
     user = db.User(
@@ -243,7 +247,7 @@ async def email(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     logger.info("Saved personal data for user %s", user.telegram_id)
 
     await update.message.reply_text(
-        f"Saved your personal data:\n\n{_personal_data_text(user)}",
+        f"He guardado tus datos personales:\n\n{_personal_data_text(user)}",
         parse_mode=ParseMode.HTML,
     )
     return await ask_offices(update, context)
@@ -265,7 +269,9 @@ async def ask_offices(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
 
 
 async def office_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    await update.message.reply_text("Tap the offices in the list above, then tap Done.")
+    await update.message.reply_text(
+        "Pulsa las oficinas en la lista de arriba y después pulsa Listo."
+    )
     return OFFICE_LIST
 
 
@@ -275,16 +281,16 @@ async def office_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
 
     if query.data == "office:done":
         if not selected:
-            await query.answer("Pick at least one office first.", show_alert=True)
+            await query.answer("Elige al menos una oficina primero.", show_alert=True)
             return OFFICE_LIST
         await query.answer()
         await query.edit_message_text(
-            f"<b>Your offices, by priority:</b>\n{_office_list_text(selected)}",
+            f"<b>Tus oficinas, por prioridad:</b>\n{_office_list_text(selected)}",
             parse_mode=ParseMode.HTML,
         )
         await update.effective_chat.send_message(
-            f"What's the <b>earliest date</b> you'd accept? ({DATE_EXAMPLE}, "
-            "or <i>today</i>)",
+            f"¿Cuál es la <b>primera fecha</b> que te vale? ({DATE_EXAMPLE}, "
+            "u <i>hoy</i>)",
             parse_mode=ParseMode.HTML,
         )
         return INIT_DATE
@@ -292,10 +298,12 @@ async def office_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
     office_id = int(query.data.removeprefix("office:toggle:"))
     if office_id in selected:
         selected.remove(office_id)
-        await query.answer(f"Removed {OFFICE_SHORT_NAMES[office_id]}")
+        await query.answer(f"Quitada: {OFFICE_SHORT_NAMES[office_id]}")
     else:
         selected.append(office_id)
-        await query.answer(f"Added {OFFICE_SHORT_NAMES[office_id]} as #{len(selected)}")
+        await query.answer(
+            f"Añadida: {OFFICE_SHORT_NAMES[office_id]} (n.º {len(selected)})"
+        )
 
     await query.edit_message_text(
         _office_picker_text(selected),
@@ -314,13 +322,13 @@ async def init_date(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         return INIT_DATE
     if value < db.today():
         await update.message.reply_text(
-            "That date has already passed. Please send another."
+            "Esa fecha ya ha pasado. Envía otra, por favor."
         )
         return INIT_DATE
 
     context.user_data["init_date"] = value
     await update.message.reply_text(
-        f"And the <b>latest date</b> you'd accept? ({DATE_EXAMPLE})",
+        f"¿Y la <b>última fecha</b> que te vale? ({DATE_EXAMPLE})",
         parse_mode=ParseMode.HTML,
     )
     return END_DATE
@@ -335,8 +343,8 @@ async def end_date(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     start_date = context.user_data["init_date"]
     if value < start_date:
         await update.message.reply_text(
-            f"It can't be before the earliest date ({start_date:%d/%m/%Y}). "
-            "Please send another."
+            f"No puede ser anterior a la primera fecha ({start_date:%d/%m/%Y}). "
+            "Envía otra, por favor."
         )
         return END_DATE
 
@@ -351,8 +359,8 @@ async def end_date(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
 
 def _appointment_text(appointment: db.Appointment) -> str:
     return (
-        f"<b>{appointment.date:%d/%m/%Y}</b> at <b>{appointment.time:%H:%M}</b>, "
-        f"{html.escape(OFFICES.get(appointment.office_id, f'office {appointment.office_id}'))}"
+        f"<b>{appointment.date:%d/%m/%Y}</b> a las <b>{appointment.time:%H:%M}</b>, "
+        f"{html.escape(OFFICES.get(appointment.office_id, f'oficina {appointment.office_id}'))}"
     )
 
 
@@ -364,11 +372,11 @@ async def check_existing_appointment(
         return await save_request(update, context, strategy=None)
 
     await update.effective_chat.send_message(
-        f"You already have an appointment: {_appointment_text(existing)}.\n\n"
-        "I'll only replace it with a better one. What should <b>better</b> mean?\n\n"
-        "🏢 <b>A more preferred office</b>, on any date in your range\n"
-        "📅 <b>An earlier date</b>, at any of your offices\n"
-        "🏢📅 <b>Both</b>: a more preferred office on the same day or earlier",
+        f"Ya tienes una cita: {_appointment_text(existing)}.\n\n"
+        "Solo la cambiaré por una mejor. ¿Qué significa <b>mejor</b> para ti?\n\n"
+        "🏢 <b>Una oficina preferida</b>, en cualquier fecha de tu rango\n"
+        "📅 <b>Una fecha anterior</b>, en cualquiera de tus oficinas\n"
+        "🏢📅 <b>Ambas</b>: una oficina preferida el mismo día o antes",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(
             [
@@ -385,14 +393,14 @@ async def strategy_answer(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     await query.answer()
     strategy = db.Strategy(query.data.removeprefix("strategy:"))
     await query.edit_message_text(
-        f"Looking for: <b>{html.escape(STRATEGY_LABELS[strategy])}</b>",
+        f"Busco: <b>{html.escape(STRATEGY_LABELS[strategy])}</b>",
         parse_mode=ParseMode.HTML,
     )
     return await save_request(update, context, strategy=strategy)
 
 
 async def strategy_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    await update.message.reply_text("Please tap one of the options above.")
+    await update.message.reply_text("Pulsa una de las opciones de arriba, por favor.")
     return STRATEGY
 
 
@@ -417,18 +425,18 @@ async def save_request(
     context.user_data.clear()
 
     summary = (
-        "Saved your booking preferences:\n\n"
-        f"<b>Offices, by priority:</b>\n{_office_list_text(request.office_ids)}\n\n"
-        f"<b>Dates:</b> {request.init_date:%d/%m/%Y} to {request.end_date:%d/%m/%Y}"
+        "He guardado tus preferencias de cita:\n\n"
+        f"<b>Oficinas, por prioridad:</b>\n{_office_list_text(request.office_ids)}\n\n"
+        f"<b>Fechas:</b> del {request.init_date:%d/%m/%Y} al {request.end_date:%d/%m/%Y}"
     )
     if strategy:
-        summary += f"\n<b>Looking for:</b> {html.escape(STRATEGY_LABELS[strategy])}"
+        summary += f"\n<b>Busco:</b> {html.escape(STRATEGY_LABELS[strategy])}"
     search: SearchManager = context.bot_data["search"]
     search.start(request)
     await update.effective_chat.send_message(
-        summary + "\n\n🔎 <b>Searching.</b> I'll check the DGT site every "
-        f"{search.wait_minutes} minutes and message you when I find an appointment. "
-        "Send /stop to stop.",
+        summary + "\n\n🔎 <b>Buscando.</b> Consultaré la web de la DGT cada "
+        f"{search.wait_minutes} minutos y te escribiré cuando encuentre una cita. "
+        "Envía /stop para parar.",
         parse_mode=ParseMode.HTML,
     )
     return ConversationHandler.END
@@ -441,7 +449,9 @@ async def save_request(
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data.clear()
-    await update.effective_message.reply_text("Cancelled. Send /start to begin again.")
+    await update.effective_message.reply_text(
+        "Cancelado. Envía /start para empezar de nuevo."
+    )
     return ConversationHandler.END
 
 
@@ -449,10 +459,10 @@ async def stop(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     search: SearchManager = context.bot_data["search"]
     if search.stop(update.effective_user.id):
         await update.effective_message.reply_text(
-            "Stopped searching. Send /start to search again."
+            "He dejado de buscar. Envía /start para buscar de nuevo."
         )
     else:
-        await update.effective_message.reply_text("I wasn't searching for you.")
+        await update.effective_message.reply_text("No estaba buscando nada para ti.")
 
 
 async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -460,20 +470,18 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     lines = []
     appointment = db.get_upcoming_appointment(telegram_id)
     if appointment:
-        lines.append(f"📌 Your appointment: {_appointment_text(appointment)}")
+        lines.append(f"📌 Tu cita: {_appointment_text(appointment)}")
     request = db.get_active_booking_request(telegram_id)
     if request and context.bot_data["search"].is_searching(telegram_id):
         lines.append(
-            "🔎 <b>Searching</b> for an appointment from "
-            f"{request.init_date:%d/%m/%Y} to {request.end_date:%d/%m/%Y} at:\n"
+            "🔎 <b>Buscando</b> cita del "
+            f"{request.init_date:%d/%m/%Y} al {request.end_date:%d/%m/%Y} en:\n"
             f"{_office_list_text(request.office_ids)}"
         )
         if request.strategy:
-            lines.append(
-                f"Looking for: {html.escape(STRATEGY_LABELS[request.strategy])}"
-            )
+            lines.append(f"Busco: {html.escape(STRATEGY_LABELS[request.strategy])}")
     else:
-        lines.append("I'm not searching for you. Send /start to search.")
+        lines.append("No estoy buscando nada para ti. Envía /start para buscar.")
     await update.effective_message.reply_text(
         "\n\n".join(lines), parse_mode=ParseMode.HTML
     )
@@ -482,12 +490,12 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def unexpected_message(
     update: Update, context: ContextTypes.DEFAULT_TYPE
 ) -> None:
-    await update.effective_message.reply_text("Send /start to look for an appointment.")
+    await update.effective_message.reply_text("Envía /start para buscar una cita.")
 
 
 async def expired_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.callback_query.answer(
-        "This button has expired. Send /start to begin again.", show_alert=True
+        "Este botón ha caducado. Envía /start para empezar de nuevo.", show_alert=True
     )
 
 
@@ -500,10 +508,10 @@ async def check_allowed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     logger.warning("Rejected update from user %s", user.id if user else None)
     if update.callback_query:
-        await update.callback_query.answer("You're not allowed to use this bot.")
+        await update.callback_query.answer("No tienes permiso para usar este bot.")
     elif update.effective_message and user:
         await update.effective_message.reply_text(
-            f"You're not allowed to use this bot. Your Telegram user ID is {user.id}."
+            f"No tienes permiso para usar este bot. Tu ID de usuario de Telegram es {user.id}."
         )
     raise ApplicationHandlerStop
 
@@ -512,17 +520,17 @@ async def log_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     logger.error("Error while handling an update", exc_info=context.error)
     if isinstance(update, Update) and update.effective_chat:
         await update.effective_chat.send_message(
-            "Something went wrong. Please try again, or send /start to begin again."
+            "Algo ha fallado. Inténtalo de nuevo o envía /start para empezar otra vez."
         )
 
 
 async def post_init(application: Application) -> None:
     await application.bot.set_my_commands(
         [
-            BotCommand("start", "Search for an appointment"),
-            BotCommand("status", "Show your search and appointment"),
-            BotCommand("stop", "Stop searching"),
-            BotCommand("cancel", "Cancel what you're doing"),
+            BotCommand("start", "Buscar una cita"),
+            BotCommand("status", "Ver tu búsqueda y tu cita"),
+            BotCommand("stop", "Dejar de buscar"),
+            BotCommand("cancel", "Cancelar lo que estás haciendo"),
         ]
     )
     application.bot_data["search"].resume_all()

@@ -17,9 +17,9 @@ DATE_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d")
 def parse_name(text: str) -> str:
     name = " ".join(text.split())
     if not name:
-        raise ValueError("It can't be empty.")
+        raise ValueError("No puede estar vacío.")
     if len(name) > 100:
-        raise ValueError("That's too long.")
+        raise ValueError("Es demasiado largo.")
     return name
 
 
@@ -33,17 +33,17 @@ def parse_dni(text: str) -> str:
         number = str("XYZ".index(prefix)) + digits
     else:
         raise ValueError(
-            "That doesn't look like a DNI or NIE. Examples: 12345678Z, X1234567L."
+            "Eso no parece un DNI ni un NIE. Ejemplos: 12345678Z, X1234567L."
         )
     if DNI_LETTERS[int(number) % 23] != letter:
-        raise ValueError("The letter doesn't match the number. Please check it.")
+        raise ValueError("La letra no corresponde al número. Revísalo, por favor.")
     return value
 
 
 def parse_email(text: str) -> str:
     value = text.strip()
     if not EMAIL_REGEX.match(value):
-        raise ValueError("That doesn't look like an email address.")
+        raise ValueError("Eso no parece un correo electrónico.")
     return value
 
 
@@ -54,7 +54,7 @@ def parse_date(text: str) -> date:
             return datetime.strptime(value, fmt).date()
         except ValueError:
             pass
-    raise ValueError("Please send the date as DD/MM/YYYY, e.g. 15/01/2027.")
+    raise ValueError("Envía la fecha como DD/MM/AAAA, por ejemplo 15/01/2027.")
 
 
 def normalize(text: str) -> str:

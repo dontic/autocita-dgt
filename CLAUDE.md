@@ -138,6 +138,7 @@ The booking process is now complete.
 
 ## Conventions
 
+- Code, comments, logs and docs are in English; everything the user sees in Telegram (messages, buttons, command descriptions, validation errors) is in Castilian Spanish, addressing the user as "tú"
 - Always use conventional commits
 - Never coauthor as Claude
 - Only perform git push when explicitly ordered

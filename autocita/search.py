@@ -158,8 +158,8 @@ class SearchManager:
                 db.set_booking_request_status(request.id, db.RequestStatus.STOPPED)
                 await self._notify(
                     request.telegram_id,
-                    "Your date range has passed without finding an appointment, "
-                    "so I stopped searching. Send /start to search again.",
+                    "Tu rango de fechas ha pasado sin encontrar cita, "
+                    "así que he dejado de buscar. Envía /start para buscar de nuevo.",
                 )
                 return
 
@@ -184,13 +184,13 @@ class SearchManager:
                 if failures == FAILURES_BEFORE_NOTICE:
                     await self._notify(
                         request.telegram_id,
-                        "⚠️ I couldn't check the DGT site the last "
-                        f"{FAILURES_BEFORE_NOTICE} times. I'll keep trying.",
+                        "⚠️ No he podido consultar la web de la DGT las últimas "
+                        f"{FAILURES_BEFORE_NOTICE} veces. Seguiré intentándolo.",
                     )
             else:
                 if failures >= FAILURES_BEFORE_NOTICE:
                     await self._notify(
-                        request.telegram_id, "✅ The DGT site is working again."
+                        request.telegram_id, "✅ La web de la DGT vuelve a funcionar."
                     )
                 failures = 0
                 if slot:
@@ -209,10 +209,10 @@ class SearchManager:
         )
         await self._notify(
             request.telegram_id,
-            "🎉 <b>Found an appointment!</b>\n\n"
+            "🎉 <b>¡He encontrado una cita!</b>\n\n"
             f"{html.escape(OFFICES.get(slot.office_id, str(slot.office_id)))}\n"
-            f"<b>{slot.date:%d/%m/%Y}</b> at <b>{slot.time:%H:%M}</b>\n\n"
-            "I can't book it for you yet, so book it on the "
-            f'<a href="{BOOKING_SITE_URL}">DGT site</a> before someone else does. '
-            "I've stopped searching; send /start to search again.",
+            f"<b>{slot.date:%d/%m/%Y}</b> a las <b>{slot.time:%H:%M}</b>\n\n"
+            "Todavía no puedo reservarla por ti, así que resérvala en la "
+            f'<a href="{BOOKING_SITE_URL}">web de la DGT</a> antes de que lo haga '
+            "otra persona. He dejado de buscar; envía /start para buscar de nuevo.",
         )
