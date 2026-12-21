@@ -26,7 +26,13 @@ from telegram.constants import ParseMode
 from telegram.ext import Application
 
 from autocita import db, dgt
-from autocita.matching import Slot, is_acceptable, is_improvement, office_rank
+from autocita.matching import (
+    Slot,
+    is_acceptable,
+    is_improvement,
+    office_rank,
+    pick_time,
+)
 from autocita.offices import OFFICES
 
 logger = logging.getLogger("autocita.search")
@@ -58,7 +64,8 @@ async def find_slot(
 ) -> tuple[Slot, dgt.DgtSession] | None:
     """The first suitable slot, checking offices in priority order.
 
-    On each office the earliest suitable day wins, at its earliest time. Returns
+    On each office the earliest suitable day wins, at its earliest time or, if
+    the request has a preferred time, the time closest to it. Returns
     the slot with the DGT session showing its day's times, ready to book it; the
     caller must close the session's client.
     """
@@ -100,7 +107,7 @@ async def find_slot(
                 times = await session.available_times(day)
                 if times:
                     found = True
-                    return Slot(office_id, day, times[0]), session
+                    return Slot(office_id, day, pick_time(request, times)), session
         finally:
             if not found:
                 await session.client.aclose()

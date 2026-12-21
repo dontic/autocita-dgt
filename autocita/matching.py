@@ -55,3 +55,12 @@ def is_improvement(request: BookingRequest, existing: Appointment, slot: Slot) -
             return better_office and slot.date <= existing.date
         case _:
             raise ValueError(f"Request {request.id} has no strategy")
+
+
+def pick_time(request: BookingRequest, times: list[time]) -> time:
+    """The time to book among a day's free times (in order): the earliest, or the
+    closest to the request's preferred time (the earlier one on a tie)."""
+    if not request.preferred_time:
+        return times[0]
+    wanted = request.preferred_time.hour * 60 + request.preferred_time.minute
+    return min(times, key=lambda t: (abs(t.hour * 60 + t.minute - wanted), t))

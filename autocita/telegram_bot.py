@@ -57,12 +57,13 @@ warnings.filterwarnings(
     OFFICE_LIST,
     INIT_DATE,
     END_DATE,
+    PREFERRED_TIME,
     HAS_APPOINTMENT,
     MANUAL_OFFICE,
     MANUAL_DATE,
     MANUAL_TIME,
     STRATEGY,
-) = range(13)
+) = range(14)
 
 DATE_EXAMPLE = "DD/MM/AAAA"
 
@@ -366,6 +367,35 @@ async def end_date(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         return END_DATE
 
     context.user_data["end_date"] = value
+    await update.message.reply_text(
+        "¿Prefieres alguna <b>hora</b>? Si me dices una (HH:MM, por ejemplo 10:00), "
+        "reservaré la hora libre más cercana a ella; si no, la primera del día.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("Me da igual", callback_data="preferred_time:any")]]
+        ),
+    )
+    return PREFERRED_TIME
+
+
+async def preferred_time_text(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> int:
+    try:
+        value = parse_time(update.message.text)
+    except ValueError as error:
+        await update.message.reply_text(
+            f"{error} O pulsa «Me da igual» en el mensaje de arriba."
+        )
+        return PREFERRED_TIME
+    context.user_data["preferred_time"] = value
+    return await check_existing_appointment(update, context)
+
+
+async def preferred_time_any(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    await query.edit_message_text("Sin hora preferida: reservaré la primera del día.")
     return await check_existing_appointment(update, context)
 
 
@@ -555,6 +585,7 @@ async def save_request(
         init_date=context.user_data["init_date"],
         end_date=context.user_data["end_date"],
         strategy=strategy,
+        preferred_time=context.user_data.get("preferred_time"),
     )
     logger.info(
         "Saved booking request %s for user %s (strategy %s)",
@@ -569,6 +600,8 @@ async def save_request(
         f"<b>Oficinas, por prioridad:</b>\n{_office_list_text(request.office_ids)}\n\n"
         f"<b>Fechas:</b> del {request.init_date:%d/%m/%Y} al {request.end_date:%d/%m/%Y}"
     )
+    if request.preferred_time:
+        summary += f"\n<b>Hora preferida:</b> {request.preferred_time:%H:%M}"
     if strategy:
         summary += f"\n<b>Busco:</b> {html.escape(STRATEGY_LABELS[strategy])}"
     search: SearchManager = context.bot_data["search"]
@@ -624,6 +657,11 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             f"{request.init_date:%d/%m/%Y} al {request.end_date:%d/%m/%Y} en:\n"
             f"{_office_list_text(request.office_ids)}"
         )
+        if request.preferred_time:
+            lines.append(
+                f"Hora preferida: <b>{request.preferred_time:%H:%M}</b> "
+                "(o la más cercana)"
+            )
         if request.strategy:
             lines.append(f"Busco: {html.escape(STRATEGY_LABELS[request.strategy])}")
     else:
@@ -718,6 +756,12 @@ def build_application(config: Config) -> Application:
             ],
             INIT_DATE: [MessageHandler(text, init_date)],
             END_DATE: [MessageHandler(text, end_date)],
+            PREFERRED_TIME: [
+                CallbackQueryHandler(
+                    preferred_time_any, pattern=r"^preferred_time:any$"
+                ),
+                MessageHandler(text, preferred_time_text),
+            ],
             HAS_APPOINTMENT: [
                 CallbackQueryHandler(
                     has_appointment_answer, pattern=r"^manual:(yes|no)$"
