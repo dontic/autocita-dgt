@@ -29,6 +29,7 @@ from telegram.warnings import PTBUserWarning
 from autocita import db
 from autocita.config import Config
 from autocita.offices import OFFICES
+from autocita.search import SearchManager
 from autocita.validation import (
     normalize,
     parse_date,
@@ -422,12 +423,14 @@ async def save_request(
     )
     if strategy:
         summary += f"\n<b>Looking for:</b> {html.escape(STRATEGY_LABELS[strategy])}"
+    search: SearchManager = context.bot_data["search"]
+    search.start(request)
     await update.effective_chat.send_message(
-        summary + "\n\nThe availability search isn't available yet; "
-        "it's coming in a next version.",
+        summary + "\n\n🔎 <b>Searching.</b> I'll check the DGT site every "
+        f"{search.wait_minutes} minutes and message you when I find an appointment. "
+        "Send /stop to stop.",
         parse_mode=ParseMode.HTML,
     )
-    # Next: step 5 (availability search)
     return ConversationHandler.END
 
 
@@ -440,6 +443,40 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data.clear()
     await update.effective_message.reply_text("Cancelled. Send /start to begin again.")
     return ConversationHandler.END
+
+
+async def stop(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    search: SearchManager = context.bot_data["search"]
+    if search.stop(update.effective_user.id):
+        await update.effective_message.reply_text(
+            "Stopped searching. Send /start to search again."
+        )
+    else:
+        await update.effective_message.reply_text("I wasn't searching for you.")
+
+
+async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    telegram_id = update.effective_user.id
+    lines = []
+    appointment = db.get_upcoming_appointment(telegram_id)
+    if appointment:
+        lines.append(f"📌 Your appointment: {_appointment_text(appointment)}")
+    request = db.get_active_booking_request(telegram_id)
+    if request and context.bot_data["search"].is_searching(telegram_id):
+        lines.append(
+            "🔎 <b>Searching</b> for an appointment from "
+            f"{request.init_date:%d/%m/%Y} to {request.end_date:%d/%m/%Y} at:\n"
+            f"{_office_list_text(request.office_ids)}"
+        )
+        if request.strategy:
+            lines.append(
+                f"Looking for: {html.escape(STRATEGY_LABELS[request.strategy])}"
+            )
+    else:
+        lines.append("I'm not searching for you. Send /start to search.")
+    await update.effective_message.reply_text(
+        "\n\n".join(lines), parse_mode=ParseMode.HTML
+    )
 
 
 async def unexpected_message(
@@ -479,23 +516,34 @@ async def log_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
 
 
-async def set_commands(application: Application) -> None:
+async def post_init(application: Application) -> None:
     await application.bot.set_my_commands(
         [
-            BotCommand("start", "Enter your data and booking preferences"),
+            BotCommand("start", "Search for an appointment"),
+            BotCommand("status", "Show your search and appointment"),
+            BotCommand("stop", "Stop searching"),
             BotCommand("cancel", "Cancel what you're doing"),
         ]
     )
+    application.bot_data["search"].resume_all()
+
+
+async def post_shutdown(application: Application) -> None:
+    await application.bot_data["search"].shutdown()
 
 
 def build_application(config: Config) -> Application:
     application = (
         Application.builder()
         .token(config.telegram_bot_token)
-        .post_init(set_commands)
+        .post_init(post_init)
+        .post_shutdown(post_shutdown)
         .build()
     )
     application.bot_data["config"] = config
+    application.bot_data["search"] = SearchManager(
+        application, config.availability_check_wait_time_minutes
+    )
 
     text = filters.TEXT & ~filters.COMMAND
     conversation = ConversationHandler(
@@ -533,6 +581,8 @@ def build_application(config: Config) -> Application:
     application.add_handler(TypeHandler(Update, check_allowed), group=-1)
     application.add_handler(conversation)
     application.add_handler(CommandHandler("cancel", cancel))
+    application.add_handler(CommandHandler("stop", stop))
+    application.add_handler(CommandHandler("status", status))
     application.add_handler(CallbackQueryHandler(expired_button))
     application.add_handler(MessageHandler(filters.ALL, unexpected_message))
     application.add_error_handler(log_error)

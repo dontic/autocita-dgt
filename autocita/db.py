@@ -251,6 +251,30 @@ def get_active_booking_request(telegram_id: int) -> BookingRequest | None:
     return _booking_request(row) if row else None
 
 
+def get_booking_request(request_id: int) -> BookingRequest | None:
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM booking_requests WHERE id = ?", (request_id,)
+        ).fetchone()
+    return _booking_request(row) if row else None
+
+
+def get_booking_requests_with_status(status: RequestStatus) -> list[BookingRequest]:
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM booking_requests WHERE status = ? ORDER BY id", (status,)
+        ).fetchall()
+    return [_booking_request(row) for row in rows]
+
+
+def set_booking_request_status(request_id: int, status: RequestStatus):
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE booking_requests SET status = ?, updated_at = ? WHERE id = ?",
+            (status, _now(), request_id),
+        )
+
+
 # ---------------------------------------------------------------------------- #
 #                                 Appointments                                 #
 # ---------------------------------------------------------------------------- #

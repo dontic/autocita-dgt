@@ -8,7 +8,9 @@ Send `/start` to the bot and it asks for:
 2. The offices you'd accept, in order of preference.
 3. The earliest and latest dates you'd accept.
 
-> The availability search and booking are still being built.
+Then it checks the DGT site every `AVAILABILITY_CHECK_WAIT_TIME_MINUTES` minutes and messages you when it finds a suitable appointment. Send `/status` to see your search and `/stop` to stop it.
+
+> Booking the appointment automatically is still being built: for now the bot tells you what it found and you book it yourself.
 
 ## How to self host
 

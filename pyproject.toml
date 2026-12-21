@@ -5,6 +5,8 @@ description = "Self-hosted Telegram bot that finds and books DGT vehicle-registr
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
 dependencies = [
+    "beautifulsoup4>=4.15.0",
+    "httpx>=0.28.1",
     "python-dotenv",
     "python-telegram-bot>=22",
 ]
