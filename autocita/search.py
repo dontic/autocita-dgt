@@ -1,10 +1,17 @@
-"""The availability search: a loop per user that checks the DGT site for a slot.
+"""The availability search: a loop per user that checks the DGT site for a slot
+and books it.
 
 Each searching booking request gets an asyncio task. A cycle walks the request's
-offices in priority order and stops at the first slot that suits it; with no slot,
-the task sleeps AVAILABILITY_CHECK_WAIT_TIME_MINUTES and tries again. Only one
-cycle talks to the DGT site at a time, so several users don't add up to more
-traffic than the site tolerates.
+offices in priority order and stops at the first slot that suits it, which it books
+right away in the same DGT session; with no slot (or a failed booking), the task
+sleeps AVAILABILITY_CHECK_WAIT_TIME_MINUTES and tries again. Only one cycle talks to
+the DGT site at a time, so several users don't add up to more traffic than the site
+tolerates.
+
+The DGT allows one pending appointment per person. To replace the user's
+appointment, the new one is requested first: the DGT refuses it ("cita pendiente"),
+the old one is cancelled, and the new one is requested again. That way the old one
+isn't cancelled when the new one can't be booked for another reason.
 
 A request's status is the source of truth: "searching" requests are resumed when
 the bot starts, and stopping a search sets it to "stopped".
@@ -41,12 +48,19 @@ def _suits(
     return is_acceptable(request, slot)
 
 
+def _slot_text(office_id: int, day, slot_time) -> str:
+    office = html.escape(OFFICES.get(office_id, f"oficina {office_id}"))
+    return f"<b>{day:%d/%m/%Y}</b> a las <b>{slot_time:%H:%M}</b>, {office}"
+
+
 async def find_slot(
     request: db.BookingRequest, existing: db.Appointment | None
-) -> Slot | None:
+) -> tuple[Slot, dgt.DgtSession] | None:
     """The first suitable slot, checking offices in priority order.
 
-    On each office the earliest suitable day wins, at its earliest time.
+    On each office the earliest suitable day wins, at its earliest time. Returns
+    the slot with the DGT session showing its day's times, ready to book it; the
+    caller must close the session's client.
     """
     for office_id in request.office_ids:
         if (
@@ -71,6 +85,7 @@ async def find_slot(
                 availability.unavailable_reason,
             )
             continue
+        found = False
         try:
             logger.info(
                 "Request %s: office %s has days %s",
@@ -84,9 +99,11 @@ async def find_slot(
                     continue
                 times = await session.available_times(day)
                 if times:
-                    return Slot(office_id, day, times[0])
+                    found = True
+                    return Slot(office_id, day, times[0]), session
         finally:
-            await session.client.aclose()
+            if not found:
+                await session.client.aclose()
     return None
 
 
@@ -164,11 +181,17 @@ class SearchManager:
                 return
 
             existing = db.get_upcoming_appointment(request.telegram_id)
-            slot = None
+            done = False
             try:
                 async with self.dgt_lock:
                     logger.info("Checking availability for request %s", request.id)
-                    slot = await find_slot(request, existing)
+                    found = await find_slot(request, existing)
+                    if found:
+                        slot, session = found
+                        try:
+                            done = await self._book(request, slot, session)
+                        finally:
+                            await session.client.aclose()
             except asyncio.CancelledError:
                 raise
             except Exception as error:
@@ -193,26 +216,128 @@ class SearchManager:
                         request.telegram_id, "✅ La web de la DGT vuelve a funcionar."
                     )
                 failures = 0
-                if slot:
-                    await self._found(request, slot)
+                if done:
+                    self.tasks.pop(request.telegram_id, None)
                     return
-                logger.info("Request %s: nothing suitable this time", request.id)
+                logger.info("Request %s: nothing booked this time", request.id)
 
             await asyncio.sleep(self.wait_minutes * 60)
 
-    async def _found(self, request: db.BookingRequest, slot: Slot) -> None:
-        # Booking (step 6) isn't automatic yet: tell the user and stop
-        db.set_booking_request_status(request.id, db.RequestStatus.STOPPED)
-        self.tasks.pop(request.telegram_id, None)
-        logger.info(
-            "Request %s: found %s at office %s", request.id, slot, slot.office_id
-        )
-        await self._notify(
-            request.telegram_id,
-            "🎉 <b>¡He encontrado una cita!</b>\n\n"
-            f"{html.escape(OFFICES.get(slot.office_id, str(slot.office_id)))}\n"
-            f"<b>{slot.date:%d/%m/%Y}</b> a las <b>{slot.time:%H:%M}</b>\n\n"
-            "Todavía no puedo reservarla por ti, así que resérvala en la "
-            f'<a href="{BOOKING_SITE_URL}">web de la DGT</a> antes de que lo haga '
-            "otra persona. He dejado de buscar; envía /start para buscar de nuevo.",
-        )
+    async def _book(
+        self, request: db.BookingRequest, slot: Slot, session: dgt.DgtSession
+    ) -> bool:
+        """Book the slot, replacing the user's appointment if they have one.
+
+        Returns whether the search is over (booked, or can't go on by itself).
+        Errors from the site (other than a refusal) propagate as failed cycles.
+        """
+        telegram_id = request.telegram_id
+        slot_text = _slot_text(slot.office_id, slot.date, slot.time)
+        logger.info("Request %s: booking %s", request.id, slot)
+
+        user = db.get_user(telegram_id)
+        applicant = dgt.Applicant(user.first_name, user.last_name, user.dni, user.email)
+        # Look again right before booking: the appointment may have changed
+        existing = db.get_upcoming_appointment(telegram_id)
+        if existing and not _suits(request, existing, slot):
+            logger.info("Request %s: the slot no longer beats %s", request.id, existing)
+            return False
+
+        await session.open_applicant_form(slot.time)
+        cancelled = None
+        try:
+            confirmations = await session.request_appointment(applicant)
+        except dgt.DgtRejected as rejection:
+            if not rejection.pending_appointment:
+                logger.warning("Request %s: %s", request.id, rejection)
+                await self._notify(
+                    telegram_id,
+                    f"He encontrado una cita ({slot_text}), pero la DGT no me ha "
+                    f"dejado reservarla: {html.escape('; '.join(rejection.messages))}"
+                    "\n\nSigo buscando.",
+                )
+                return False
+            if not existing:
+                # An appointment the bot didn't book: it can't cancel what it
+                # doesn't know
+                logger.warning(
+                    "Request %s: the user has a pending appointment we didn't book",
+                    request.id,
+                )
+                db.set_booking_request_status(request.id, db.RequestStatus.STOPPED)
+                await self._notify(
+                    telegram_id,
+                    f"He encontrado una cita ({slot_text}), pero la DGT dice que "
+                    "ya tienes una cita pendiente que no he reservado yo, así que no "
+                    "puedo cambiarla. Anúlala en la "
+                    f'<a href="{BOOKING_SITE_URL}">web de la DGT</a> y envía /start '
+                    "para buscar de nuevo.\n\nHe dejado de buscar.",
+                )
+                return True
+
+            logger.info("Request %s: cancelling appointment %s", request.id, existing)
+            old_text = _slot_text(existing.office_id, existing.date, existing.time)
+            try:
+                await dgt.cancel_appointment(
+                    existing.office_id, existing.date, existing.time, user.dni
+                )
+            except dgt.DgtError as error:
+                logger.warning(
+                    "Request %s: couldn't cancel appointment %s: %s",
+                    request.id,
+                    existing.id,
+                    error,
+                )
+                await self._notify(
+                    telegram_id,
+                    f"He encontrado una cita mejor ({slot_text}), pero no he podido "
+                    f"anular la que tienes ({old_text}), así que la mantengo."
+                    "\n\nSigo buscando.",
+                )
+                return False
+            db.cancel_appointment(existing.id)
+            cancelled = existing
+
+            # From here on the user has no appointment until the new one is booked
+            try:
+                confirmations = await session.request_appointment(applicant)
+            except Exception as error:
+                logger.exception(
+                    "Request %s: cancelled %s but couldn't book %s",
+                    request.id,
+                    existing.id,
+                    slot,
+                )
+                reason = (
+                    "; ".join(error.messages)
+                    if isinstance(error, dgt.DgtRejected)
+                    else "error de la web de la DGT"
+                )
+                await self._notify(
+                    telegram_id,
+                    f"⚠️ He anulado tu cita ({old_text}) para reservar una mejor "
+                    f"({slot_text}), pero la reserva nueva ha fallado: "
+                    f"{html.escape(reason)}.\n\n<b>Ahora no tienes cita.</b> "
+                    "Sigo buscando.",
+                )
+                return False
+
+        if existing and not cancelled:
+            # The DGT took the new one, so the old one was no longer pending there
+            logger.info(
+                "Request %s: appointment %s wasn't pending on the DGT site",
+                request.id,
+                existing.id,
+            )
+            db.cancel_appointment(existing.id)
+        db.create_appointment(telegram_id, slot.office_id, slot.date, slot.time)
+        db.set_booking_request_status(request.id, db.RequestStatus.BOOKED)
+        logger.info("Request %s: booked %s", request.id, slot)
+
+        lines = [f"✅ <b>¡Cita reservada!</b>\n\n{slot_text}"]
+        if cancelled:
+            lines.append(f"He anulado tu cita anterior ({old_text}).")
+        lines.extend(html.escape(message) for message in confirmations)
+        lines.append("He dejado de buscar; envía /start para buscar otra.")
+        await self._notify(telegram_id, "\n\n".join(lines))
+        return True

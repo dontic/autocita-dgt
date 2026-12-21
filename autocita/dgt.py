@@ -14,6 +14,9 @@ answer with partial updates of the page. Two quirks matter:
 The flow for one office: entry page → select the office (AJAX) → select the area
 (AJAX) → "Continuar" → the procedure's "Pedir cita" link → calendar page → read the
 enabled days of each month, paging with "»" → click a day (AJAX) to get its times.
+To book, click a time (AJAX, loads the applicant form) → fill it in → "Solicitar
+cita" (AJAX). To cancel, look the appointment up with the entry page's "Consulta o
+modifica tus citas" form → "Anular cita" → "Aceptar".
 """
 
 import asyncio
@@ -50,6 +53,12 @@ AREA_SELECT = "formselectorCentro:idAreaSelector"
 CONTINUE_BUTTON = "formselectorCentro:j_id_2t"
 CALENDAR = "formcita:calendarioJefatura"
 HOURS = "formcita:horasJefatura"
+APPLICANT_FORM = "formulario"
+SUBMIT_APPLICATION = "formulario:enviarFormulario"
+LOOKUP_FORM = "forminicio"
+
+BOOKED_TEXT = "tu cita ha sido solicitada"
+CANCELLED_TEXT = "ha sido anulada"
 
 # Area names to look for, in order: a specific matriculación area, else a vehicles
 # area (e.g. "Vehículos", "Conductores / Vehículos"), else general procedures
@@ -79,6 +88,29 @@ class DgtError(Exception):
 
 class DgtUnavailable(DgtError):
     """The site is down or refusing requests; try again later."""
+
+
+class DgtRejected(DgtError):
+    """The site turned a booking or a cancellation down, saying why."""
+
+    def __init__(self, action: str, messages: list[str]):
+        super().__init__(f"{action} rejected: {'; '.join(messages) or 'no message'}")
+        self.messages = messages
+
+    @property
+    def pending_appointment(self) -> bool:
+        """The person already has an appointment (DGT allows only one at a time)."""
+        return any("cita pendiente" in normalize(message) for message in self.messages)
+
+
+@dataclass(frozen=True)
+class Applicant:
+    """Who the appointment is for, as the applicant form asks."""
+
+    first_name: str
+    last_name: str
+    dni: str
+    email: str
 
 
 @dataclass
@@ -195,13 +227,14 @@ class DgtSession:
             raise DgtError(f"{url} answered {response.status_code}")
         self._load_page(response.text)
 
-    def _load_page(self, text: str) -> None:
+    def _load_page(self, text: str, require_viewstate: bool = True) -> None:
         self.page = BeautifulSoup(text, "html.parser")
         viewstate = self.page.find("input", attrs={"name": "javax.faces.ViewState"})
-        if not viewstate:
+        if viewstate:
+            self.viewstate = viewstate["value"]
+        elif require_viewstate:
             title = self.page.title.text.strip() if self.page.title else ""
             raise DgtError(f"Page {title!r} has no JSF ViewState")
-        self.viewstate = viewstate["value"]
 
     def _form(self, form_id: str) -> Tag:
         form = self.page.find("form", id=form_id)
@@ -228,24 +261,28 @@ class DgtSession:
         self,
         form_id: str,
         source: str,
-        event: str,
+        event: str | None,
         render: str,
         values: dict[str, str] | None = None,
         execute: str | None = None,
     ) -> None:
-        """Send a JSF AJAX request and apply its partial updates to the page."""
+        """Send a JSF AJAX request and apply its partial updates to the page.
+
+        PrimeFaces requests have no behavior event: pass event=None for them.
+        """
         form = self._form(form_id)
         data = {
             **_form_fields(form),
             "javax.faces.ViewState": self.viewstate,
             **(values or {}),
             "javax.faces.source": source,
-            "javax.faces.partial.event": event,
             "javax.faces.partial.execute": execute or source,
             "javax.faces.partial.render": render,
-            "javax.faces.behavior.event": event,
             "javax.faces.partial.ajax": "true",
         }
+        if event:
+            data["javax.faces.partial.event"] = event
+            data["javax.faces.behavior.event"] = event
         response = await self._send(
             "POST",
             form["action"],
@@ -264,12 +301,16 @@ class DgtSession:
         if (error := root.find(".//error")) is not None:
             message = error.findtext("error-message") or error.findtext("error-name")
             raise DgtError(f"AJAX {source} failed: {message}")
+        if (redirect := root.find(".//redirect")) is not None:
+            await self._navigate("GET", redirect.get("url"))
+            return
         for update in root.iter("update"):
             update_id, content = update.get("id"), update.text or ""
             if "javax.faces.ViewState" in update_id:
                 self.viewstate = content
             elif update_id == "javax.faces.ViewRoot":
-                self._load_page(content)
+                # A whole new page; its ViewState comes in its own update
+                self._load_page(content, require_viewstate=False)
             elif old := self.page.find(id=update_id):
                 old.replace_with(BeautifulSoup(content, "html.parser"))
 
@@ -286,6 +327,54 @@ class DgtSession:
             values={button["name"]: button.get("value", "")},
             execute="formcita",
         )
+
+    async def _press(self, button: Tag, values: dict[str, str] | None = None) -> None:
+        """Press a button the way its onclick would: JSF AJAX, PrimeFaces AJAX or a
+        plain form submit. values are extra fields to send with the form's own."""
+        form = button.find_parent("form")
+        if not form or not form.get("id"):
+            raise DgtError(f"Button {button.get('id')!r} isn't in a form")
+        form_id, source = form["id"], button.get("id") or button.get("name")
+        onclick = button.get("onclick", "")
+        values = {
+            **(values or {}),
+            button.get("name") or source: button.get("value", ""),
+        }
+
+        def resolve(targets: str) -> str:
+            keywords = {"@form": form_id, "@this": source}
+            return " ".join(keywords.get(t, t) for t in targets.split()) or source
+
+        if "jsf.ajax.request" in onclick:
+            options = dict(re.findall(r"(\w+)\s*:\s*\\?'([^'\\]*)", onclick))
+            await self._ajax(
+                form_id,
+                source=source,
+                event=options.get("javax.faces.behavior.event", "action"),
+                render=resolve(options.get("render", "")),
+                values=values,
+                execute=resolve(options.get("execute", "@this")),
+            )
+        elif "PrimeFaces.ab" in onclick:
+            options = dict(re.findall(r"(\w+)\s*:\s*[\"']([^\"']*)", onclick))
+            await self._ajax(
+                form_id,
+                source=options.get("s", source),
+                event=None,
+                render=resolve(options.get("u", "")),
+                values=values,
+                execute=resolve(options.get("p", "@all")),
+            )
+        else:
+            await self._submit(form_id, values)
+
+    def _messages(self, kind: str = "alert-danger") -> list[str]:
+        """The texts of the page's alerts of a kind (alert-danger for errors)."""
+        messages = []
+        for alert in self.page.select(f"div.alert.{kind}" if kind else "div.alert"):
+            items = alert.find_all("li") or [alert]
+            messages.extend(" ".join(item.text.split()) for item in items)
+        return [message for message in messages if message]
 
     # --------------------------------- The flow -------------------------------- #
 
@@ -434,6 +523,118 @@ class DgtSession:
             if not button.has_attr("disabled")
         )
 
+    async def open_applicant_form(self, slot_time: time) -> None:
+        """Click a time of the day available_times last showed, which loads the
+        applicant form."""
+        hours = self.page.find(id=HOURS)
+        button = next(
+            (
+                button
+                for button in (
+                    hours.select("div.cite-horas input[type=submit]") if hours else []
+                )
+                if not button.has_attr("disabled")
+                and time.fromisoformat(button["value"]) == slot_time
+            ),
+            None,
+        )
+        if not button:
+            raise DgtError(f"No time {slot_time:%H:%M} to click")
+        await self._press(button)
+        if not self.page.find("form", id=APPLICANT_FORM):
+            raise DgtError("No applicant form after choosing the time")
+
+    async def request_appointment(self, applicant: Applicant) -> list[str]:
+        """Fill in the applicant form and click "Solicitar cita".
+
+        Returns the confirmation messages, or raises DgtRejected with the errors
+        shown. The second last name and the phone are optional: the whole last name
+        goes in the first one. Can be called again after a rejection.
+        """
+        values = {
+            "formulario:nombre": applicant.first_name,
+            "formulario:apellido1": applicant.last_name,
+            "formulario:app2": "",
+            "formulario:nif": applicant.dni,
+            "formulario:email": applicant.email,
+            "formulario:telef": "",
+            "formulario:terminosYCondiciones": "true",
+        }
+        # Typing the NIF fires an AJAX validation when the field loses focus
+        nif = self.page.find("input", id="formulario:nif")
+        if not nif:
+            raise DgtError("No NIF field in the applicant form")
+        await self._ajax(
+            APPLICANT_FORM,
+            source="formulario:nif",
+            event="valueChange",
+            render="formulario:mensajes",
+            values=values,
+            execute=APPLICANT_FORM,
+        )
+        if errors := self._messages():
+            raise DgtRejected("NIF check", errors)
+
+        button = self.page.find(id=SUBMIT_APPLICATION)
+        if not button:
+            raise DgtError('No "Solicitar cita" button')
+        await self._press(button, values)
+        if errors := self._messages():
+            raise DgtRejected("Booking", errors)
+        confirmations = [
+            message
+            for message in self._messages(kind="")
+            if BOOKED_TEXT in message.lower()
+        ]
+        if not confirmations:
+            raise DgtError('No confirmation after "Solicitar cita"')
+        return confirmations
+
+    async def cancel_appointment(
+        self, office_id: int, day: date, slot_time: time, dni: str
+    ) -> None:
+        """Look up an appointment from the entry page and cancel it.
+
+        Raises DgtRejected if the site doesn't find it or won't cancel it.
+        """
+        await self._navigate("GET", ENTRY_URL)
+        form = self._form(LOOKUP_FORM)
+        search_button = form.find("input", attrs={"type": "submit", "value": "Buscar"})
+        if not search_button:
+            raise DgtError('No "Buscar" button in the appointment lookup')
+        await self._press(
+            search_button,
+            {
+                "forminicio:idCentro": str(office_id),
+                "forminicio:calendarInput": day.strftime("%d/%m/%Y"),
+                "forminicio:doi": dni,
+            },
+        )
+
+        # Make sure what was found is this appointment before cancelling it
+        details = self.page.find(id="seccionGlobal")
+        wanted = f"{day:%d/%m/%Y}, {slot_time:%H:%M}"
+        if not details or wanted not in " ".join(details.text.split()):
+            raise DgtRejected("Appointment lookup", self._messages() or ["not found"])
+
+        # "Anular cita" only opens a confirmation dialog; its "Aceptar" (a submit
+        # in the dialog next to each appointment) cancels. The page has other
+        # "Aceptar" buttons, e.g. one that goes to the Cl@ve login.
+        accept = None
+        for button in details.select("div.ui-dialog input[type=submit][value=Aceptar]"):
+            # The closest ancestor showing a date and time is this button's appointment
+            item = button.find_parent(
+                lambda tag: re.search(r"\d\d/\d\d/\d{4}, \d\d:\d\d", tag.text)
+            )
+            if item and wanted in " ".join(item.text.split()):
+                accept = button
+                break
+        if not accept:
+            raise DgtError('No "Aceptar" button to confirm the cancellation')
+        await self._press(accept)
+        if not any(CANCELLED_TEXT in m.lower() for m in self._messages(kind="")):
+            raise DgtRejected("Cancellation", self._messages() or ["not confirmed"])
+
 
 def new_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(
@@ -441,6 +642,17 @@ def new_client() -> httpx.AsyncClient:
         follow_redirects=False,
         timeout=30,
     )
+
+
+async def cancel_appointment(
+    office_id: int, day: date, slot_time: time, dni: str
+) -> None:
+    """Cancel an appointment in a fresh session (see DgtSession.cancel_appointment)."""
+    session = DgtSession(new_client())
+    try:
+        await session.cancel_appointment(office_id, day, slot_time, dni)
+    finally:
+        await session.client.aclose()
 
 
 async def office_availability(

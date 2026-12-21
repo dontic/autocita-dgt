@@ -435,7 +435,8 @@ async def save_request(
     search.start(request)
     await update.effective_chat.send_message(
         summary + "\n\n🔎 <b>Buscando.</b> Consultaré la web de la DGT cada "
-        f"{search.wait_minutes} minutos y te escribiré cuando encuentre una cita. "
+        f"{search.wait_minutes} minutos y, cuando encuentre una cita, la reservaré y "
+        "te avisaré. "
         "Envía /stop para parar.",
         parse_mode=ParseMode.HTML,
     )

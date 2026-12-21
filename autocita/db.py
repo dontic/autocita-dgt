@@ -301,3 +301,41 @@ def get_upcoming_appointment(telegram_id: int) -> Appointment | None:
         time=time.fromisoformat(row["time"]),
         status=row["status"],
     )
+
+
+def create_appointment(
+    telegram_id: int, office_id: int, day: date, slot_time: time
+) -> Appointment:
+    """Save an appointment just booked on the DGT site."""
+    with _connect() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO appointments (telegram_id, office_id, date, time, booked_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                telegram_id,
+                office_id,
+                day.isoformat(),
+                slot_time.strftime("%H:%M"),
+                _now(),
+            ),
+        )
+    return Appointment(
+        id=cursor.lastrowid,
+        telegram_id=telegram_id,
+        office_id=office_id,
+        date=day,
+        time=slot_time,
+        status="booked",
+    )
+
+
+def cancel_appointment(appointment_id: int):
+    """Mark an appointment as cancelled on the DGT site."""
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE appointments SET status = 'cancelled', cancelled_at = ?"
+            " WHERE id = ?",
+            (_now(), appointment_id),
+        )
