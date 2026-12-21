@@ -25,13 +25,4 @@ if [ ! -s "$CLAUDE_DIR/.claude.json" ]; then
   echo '{}' > "$CLAUDE_DIR/.claude.json"
 fi
 
-# Booking bot system deps: Chrome and Xvfb
-if ! command -v google-chrome >/dev/null || ! command -v Xvfb >/dev/null; then
-  tmp_deb="$(mktemp --suffix=.deb)"
-  wget -qO "$tmp_deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-  sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$tmp_deb" xvfb
-  rm -f "$tmp_deb"
-fi
-
 uv sync

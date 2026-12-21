@@ -1,23 +1,9 @@
 FROM python:3.11-slim
 
-# Install system dependencies and Chrome
-RUN apt-get update && apt-get install -y \
-    wget \
-    gnupg \
-    ca-certificates \
-    tzdata \
-    && wget -q -O - https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \
-    && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list \
-    && apt-get update \
-    && apt-get install -y google-chrome-stable \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
-
 # Booking dates are compared against "today" in Spain, where the DGT offices are
 ENV TZ=Europe/Madrid \
     PYTHONUNBUFFERED=1
 
-# Set working directory
 WORKDIR /app
 
 # Install uv
@@ -31,14 +17,9 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project --no-cache
 
 # Copy application code
-COPY . .
+COPY autocita ./autocita
 
-# Web UI
-EXPOSE 8000
-
-# Persisted settings, session flag and current booking
+# SQLite database with users, booking requests and appointments
 VOLUME ["/app/data"]
 
-# Run main.py
-CMD ["python", "main.py"]
-
+CMD ["python", "-m", "autocita"]

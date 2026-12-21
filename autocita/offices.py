@@ -1,4 +1,5 @@
-"""DGT offices that can be selected in the web UI, keyed by DGT office ID."""
+"""DGT offices appointments can be booked at, keyed by DGT office ID (the value of
+the office <select> on the DGT site)."""
 
 OFFICES = {
     542: "Jefatura Provincial de Tráfico de A Coruña",

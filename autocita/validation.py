@@ -1,0 +1,63 @@
+"""Parse and validate what users type into the bot.
+
+Each parser returns the cleaned value or raises ValueError with a message for the user.
+"""
+
+import re
+import unicodedata
+from datetime import date, datetime
+
+DNI_LETTERS = "TRWAGMYFPDXBNJZSQVHLCKE"
+DNI_REGEX = re.compile(r"^(\d{8})([A-Z])$")
+NIE_REGEX = re.compile(r"^([XYZ])(\d{7})([A-Z])$")
+EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+DATE_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d")
+
+
+def parse_name(text: str) -> str:
+    name = " ".join(text.split())
+    if not name:
+        raise ValueError("It can't be empty.")
+    if len(name) > 100:
+        raise ValueError("That's too long.")
+    return name
+
+
+def parse_dni(text: str) -> str:
+    """A DNI (12345678Z) or NIE (X1234567L) with a valid check letter."""
+    value = re.sub(r"[\s.-]", "", text).upper()
+    if match := DNI_REGEX.match(value):
+        number, letter = match.groups()
+    elif match := NIE_REGEX.match(value):
+        prefix, digits, letter = match.groups()
+        number = str("XYZ".index(prefix)) + digits
+    else:
+        raise ValueError(
+            "That doesn't look like a DNI or NIE. Examples: 12345678Z, X1234567L."
+        )
+    if DNI_LETTERS[int(number) % 23] != letter:
+        raise ValueError("The letter doesn't match the number. Please check it.")
+    return value
+
+
+def parse_email(text: str) -> str:
+    value = text.strip()
+    if not EMAIL_REGEX.match(value):
+        raise ValueError("That doesn't look like an email address.")
+    return value
+
+
+def parse_date(text: str) -> date:
+    value = text.strip()
+    for fmt in DATE_FORMATS:
+        try:
+            return datetime.strptime(value, fmt).date()
+        except ValueError:
+            pass
+    raise ValueError("Please send the date as DD/MM/YYYY, e.g. 15/01/2027.")
+
+
+def normalize(text: str) -> str:
+    """Lowercase and strip accents, for accent-insensitive matching."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
